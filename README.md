@@ -1,8 +1,8 @@
-# Google QR 自动降级短信助手（改进版 v1.2.0）
+# Google QR 自动降级短信助手（改进版 v1.2.1）
 
 <p align="center">
   <img src="https://img.shields.io/badge/Manifest-V3-1a73e8?style=flat-square&logo=googlechrome&logoColor=white" alt="Manifest V3" />
-  <img src="https://img.shields.io/badge/Version-1.2.0--improved-34a853?style=flat-square" alt="Version 1.2.0 improved" />
+  <img src="https://img.shields.io/badge/Version-1.2.1--improved-34a853?style=flat-square" alt="Version 1.2.1 improved" />
   <img src="https://img.shields.io/badge/License-MIT-fbbc04?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/Platform-Chrome%20%7C%20Edge%20%7C%20Brave-ea4335?style=flat-square" alt="Platform" />
 </p>
@@ -26,9 +26,17 @@
 | `continue` 参数里 `authuser=1` 处理不对 | 正则只匹配裸 `authuser` | 覆盖 `authuser=任意值`，并先做一次 URL 解码 |
 | 面板在新版验证页消失 | 只挂 Cloud Console 和二维码页 | 同时挂 `uplevelingstep` / `v3/signin` / `challenge/iap`，可折叠不挡页面 |
 
+## v1.2.1 更新（相对 v1.2.0）
+
+- 新增 **broad UA 伪装模式**：覆盖 `v3/signin`、`signin`、`challenge` 全部登录验证页，页面加载与 XHR 的 UA 保持一致，解决「输完手机号又被弹回二维码」的新变种。
+- 面板新增 **「伪装移动端并刷新页面」** 按钮：登录/验证流程页可直接切换移动端环境再刷新。
+- 二维码页识别兜底：除 URL 路径外，按页面文本里的 `g.co/verify` 链接判定；兼容 `/challenge/qrcode`、`/challenge/xdevice/` 等新路径。
+- 降级失败时面板自动给出备选按钮（伪装刷新 / 强行跳转 / 手动输入）。
+- 重启浏览器后自动恢复 broad 伪装状态（与普通伪装一样持久化）。
+
 ## 安装
 
-1. 下载并解压 `google-qr-sms-helper-v1.2.0-improved.zip`，或直接加载本目录。
+1. 下载并解压 `google-qr-sms-helper-v1.2.1-improved.zip`，或直接加载本目录。
 2. Chrome / Edge / Brave 地址栏输入 `chrome://extensions/`。
 3. 打开右上角「开发者模式」。
 4. 点「加载已解压的扩展程序」，选中解压后的文件夹。
@@ -41,6 +49,7 @@
 2. 点右上角 Cloud Shell 图标 `[>_]`（或点面板的自动点击按钮），在底部弹窗点 **Verify**。
 3. 在二维码页等二维码完全显示，点面板 **「⚡ 一键降级到短信选择框」**。
    - 如果识别不到二维码，展开「手动输入 / 高级」，粘贴 `g.co/verify/...` 链接再点降级。
+   - 如果反复被弹回二维码，在登录/验证流程页点 **「伪装移动端并刷新页面」**，刷新后再走降级。
 4. 进入验证方式选择页后，选 **Text message (SMS)**，填手机号收 `G-xxxxxx` 验证码。
 5. 验证通过后，回 Cloud Shell / Antigravity / Gemini CLI 刷新。
 

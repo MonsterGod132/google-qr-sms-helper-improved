@@ -6,12 +6,25 @@
 (function () {
   var host = location.hostname;
   var path = location.pathname;
+  var href = location.href;
   var isCloudConsole = host === "console.cloud.google.com";
-  var isQrPage = path.indexOf("/challenge/iap/qrcode") !== -1;
+  var isQrPage = path.indexOf("/challenge/iap/qrcode") !== -1 ||
+    path.indexOf("/challenge/qrcode") !== -1 ||
+    path.indexOf("qrcode") !== -1;
+  // 兜底：页面在 accounts.google.com 且页面文本包含 g.co/verify 链接，视为二维码页
+  if (!isQrPage && host === "accounts.google.com") {
+    var bodyText = (document.body && document.body.innerText) || "";
+    var htmlSrc = document.documentElement.innerHTML || "";
+    if (bodyText.indexOf("g.co/verify") !== -1 || htmlSrc.indexOf("g.co/verify") !== -1 ||
+        bodyText.indexOf("devicephoneverification") !== -1 || htmlSrc.indexOf("devicephoneverification") !== -1) {
+      isQrPage = true;
+    }
+  }
   var isFlowPage = host === "accounts.google.com" &&
     (path.indexOf("/uplevelingstep/") !== -1 ||
      path.indexOf("/v3/signin/") !== -1 ||
-     path.indexOf("/challenge/iap") !== -1);
+     path.indexOf("/challenge/iap") !== -1 ||
+     path.indexOf("/challenge/") !== -1);
 
   if (!isCloudConsole && !isQrPage && !isFlowPage) return;
 
@@ -45,10 +58,11 @@
   var restoreBtn = button("恢复桌面环境", "background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);display:none;");
   var copyBtn = button("复制诊断信息", "background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);display:none;");
   var forceBtn = button("仍要继续跳转", "background:#fbbc04;color:#202124;display:none;width:100%;");
+  var spoofReloadBtn = button("伪装移动端并刷新页面", "background:#34a853;color:#fff;display:none;width:100%;");
 
   var advanced = document.createElement("div");
   advanced.style.cssText = "display:none;flex-direction:column;gap:6px;border-top:1px solid rgba(255,255,255,.3);padding-top:8px;";
-  if (isQrPage) {
+  if (isQrPage || isFlowPage) {
     var hint = document.createElement("div");
     hint.style.cssText = "font-size:11px;color:#e8f0fe;";
     hint.textContent = "二维码识别失败时，可粘贴 g.co/verify 链接";
@@ -69,13 +83,14 @@
   body.appendChild(statusEl);
   body.appendChild(mainBtn);
   body.appendChild(forceBtn);
+  body.appendChild(spoofReloadBtn);
   body.appendChild(restoreBtn);
   body.appendChild(copyBtn);
-  if (isQrPage) body.appendChild(advancedBtn);
-  if (isQrPage) body.appendChild(advanced);
+  if (isQrPage || isFlowPage) body.appendChild(advancedBtn);
+  if (isQrPage || isFlowPage) body.appendChild(advanced);
   document.body.appendChild(panel);
 
-  var collapsed = !isCloudConsole && !isQrPage;
+  var collapsed = !isCloudConsole && !isQrPage && !isFlowPage;
   function applyCollapse() {
     body.style.display = collapsed ? "none" : "flex";
     foldBtn.textContent = collapsed ? "+" : "−";
@@ -129,6 +144,22 @@
     setStatus("✅ 已恢复原生浏览器环境，请刷新页面后重试验证");
   };
 
+  spoofReloadBtn.onclick = async function () {
+    spoofReloadBtn.disabled = true;
+    spoofReloadBtn.textContent = "正在伪装并刷新...";
+    try {
+      await chrome.runtime.sendMessage({ action: "setSpoof", enabled: true, broad: true });
+      setStatus("✅ 已开启移动端伪装（覆盖登录页），正在刷新...");
+      setTimeout(function () {
+        location.reload();
+      }, 500);
+    } catch (e) {
+      setStatus("❌ 伪装失败: " + (e && e.message || e));
+      spoofReloadBtn.disabled = false;
+      spoofReloadBtn.textContent = "伪装移动端并刷新页面";
+    }
+  };
+
   chrome.runtime.sendMessage({ action: "getState" }).then(function (state) {
     if (state && state.spoofEnabled) restoreBtn.style.display = "block";
     if (isFlowPage) {
@@ -166,6 +197,13 @@
   } else if (isQrPage) {
     setStatus("已检测到二维码验证页，点击按钮降级到短信选择框");
     mainBtn.textContent = "⚡ 一键降级到短信选择框";
+    mainBtn.onclick = function () {
+      runDowngrade();
+    };
+  } else if (isFlowPage) {
+    // flowPage 上也提供降级按钮，兼容登录流程中出现的二维码
+    setStatus("检测到 Google 验证流程页，可尝试降级到短信验证");
+    mainBtn.textContent = "⚡ 尝试降级到短信选择框";
     mainBtn.onclick = function () {
       runDowngrade();
     };
@@ -231,9 +269,17 @@
       cont = cont.replace(/([?&])authuser(?:=[^&]*)?(&|$)/g, "$1authuser=0$2");
       return cont + (cont.indexOf("?") === -1 ? "?" : "&") + "idv_xdevice=1";
     }
-    var target = location.href.replace("/challenge/iap/qrcode", "/challenge/iap");
+    var target = location.href;
+    // 处理各种 QR 验证页路径
+    target = target.replace("/challenge/iap/qrcode", "/challenge/iap");
+    target = target.replace("/challenge/qrcode", "/challenge/iap");
+    target = target.replace(/\/challenge\/xdevice\/\d+/, "/challenge/iap");
     target = target.replace(/&idv_xdevice=[^&]*/g, "");
-    return target + "&idv_xdevice=1";
+    // 确保有 idv_xdevice=1 参数
+    if (target.indexOf("idv_xdevice=") === -1) {
+      target += (target.indexOf("?") === -1 ? "?" : "&") + "idv_xdevice=1";
+    }
+    return target;
   }
 
   function doRedirect() {
@@ -258,6 +304,10 @@
       if (!res) throw new Error("后台没有返回结果，请重新加载扩展");
       if (!res.ok) {
         showError(res.error || "降级失败", res.diagnostics);
+        // RPC 失败时提供备选方案
+        spoofReloadBtn.style.display = "block";
+        forceBtn.style.display = "block";
+        advancedBtn.style.display = "block";
         return;
       }
 
@@ -281,6 +331,8 @@
       doRedirect();
     } catch (e) {
       showError(e && e.message || String(e), null);
+      spoofReloadBtn.style.display = "block";
+      forceBtn.style.display = "block";
     } finally {
       mainBtn.disabled = false;
       if (isQrPage) mainBtn.textContent = "⚡ 重新尝试降级";

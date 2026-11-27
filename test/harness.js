@@ -30,15 +30,20 @@ function sendMessage(listeners, msg) {
   return new Promise(resolve => listeners.message(msg, {}, resolve));
 }
 
-function loadBackground(initialSpoof, fetchImpl) {
+function loadBackground(initialSpoof, fetchImpl, initialBroad) {
   let rules = [];
-  const stored = { spoofEnabled: Boolean(initialSpoof) };
+  const stored = { spoofEnabled: Boolean(initialSpoof), spoofBroad: Boolean(initialBroad) };
   const listeners = {};
 
   const chromeMock = {
     storage: {
       local: {
-        get: async key => ({ [key]: stored[key] }),
+        get: async key => {
+          const keys = Array.isArray(key) ? key : [key];
+          const out = {};
+          for (const k of keys) out[k] = stored[k];
+          return out;
+        },
         set: async obj => { Object.assign(stored, obj); }
       }
     },
@@ -137,6 +142,23 @@ function loadBackground(initialSpoof, fetchImpl) {
 
   await sendMessage(bg.listeners, { action: "setSpoof", enabled: false });
   check("关闭伪装：规则清空", bg.getRules().length === 0, String(bg.getRules().length));
+
+  await sendMessage(bg.listeners, { action: "setSpoof", enabled: true, broad: true });
+  check("broad 伪装：6 条规则", bg.getRules().length === 6, String(bg.getRules().length));
+  const r4 = bg.getRules().find(r => r.id === 4);
+  const r6 = bg.getRules().find(r => r.id === 6);
+  check("规则 4 覆盖 v3/signin", r4 && r4.condition.urlFilter === "||accounts.google.com/v3/signin/*", r4 && r4.condition.urlFilter);
+  check("规则 6 覆盖 challenge", r6 && r6.condition.urlFilter === "||accounts.google.com/challenge/*", r6 && r6.condition.urlFilter);
+  check("broad 规则覆盖全部请求类型", r4 && r4.condition.resourceTypes.length === 4, JSON.stringify(r4 && r4.condition.resourceTypes));
+  const state2 = await sendMessage(bg.listeners, { action: "getState" });
+  check("状态查询：返回 spoofBroad=true", state2.spoofBroad === true, JSON.stringify(state2));
+
+  await sendMessage(bg.listeners, { action: "setSpoof", enabled: false });
+  check("关闭 broad 伪装：规则清空", bg.getRules().length === 0, String(bg.getRules().length));
+
+  const bg3 = loadBackground(true, null, true);
+  await tick();
+  check("重启后恢复 broad 伪装：6 条规则", bg3.getRules().length === 6, String(bg3.getRules().length));
 
   const bg2 = loadBackground(false);
   await tick();

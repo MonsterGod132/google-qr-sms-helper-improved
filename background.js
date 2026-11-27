@@ -16,6 +16,7 @@ const CLIENT_HINT_HEADERS = [
   "Sec-CH-UA-Full-Version-List", "Sec-CH-UA-Arch", "Sec-CH-UA-Bitness"
 ];
 
+// 统一规则：覆盖所有请求类型（页面加载 + XHR），保证请求头与页面 JS 看到的 UA 完全一致
 function uaRule(id, priority, ua, urlFilter) {
   return {
     id,
@@ -35,28 +36,38 @@ function uaRule(id, priority, ua, urlFilter) {
 }
 
 // 只在降级链路内伪装移动端；其他 accounts.google.com 页面保持原生环境
-function buildRules() {
-  return [
+function buildRules(broad) {
+  var rules = [
     uaRule(1, 1, IPAD_MINI_UA, "||accounts.google.com/uplevelingstep/*"),
     uaRule(2, 1, IPAD_MINI_UA, "||accounts.google.com/_/IdvUplevelingUi/*"),
     uaRule(3, 10, IPHONE_UA, "||accounts.google.com/devicephoneverification/*")
   ];
+  // broad 模式：覆盖登录验证页（/v3/signin、/signin、/challenge），
+  // 页面加载与 XHR 保持一致的移动端 UA，避免 Google 检测到不一致后弹回二维码
+  if (broad) {
+    rules.push(
+      uaRule(4, 1, IPAD_MINI_UA, "||accounts.google.com/v3/signin/*"),
+      uaRule(5, 1, IPAD_MINI_UA, "||accounts.google.com/signin/*"),
+      uaRule(6, 1, IPAD_MINI_UA, "||accounts.google.com/challenge/*")
+    );
+  }
+  return rules;
 }
 
-const RULE_IDS = [1, 2, 3];
+const RULE_IDS = [1, 2, 3, 4, 5, 6];
 
-async function applySpoof(enabled) {
-  await chrome.storage.local.set({ spoofEnabled: Boolean(enabled) });
+async function applySpoof(enabled, broad) {
+  await chrome.storage.local.set({ spoofEnabled: Boolean(enabled), spoofBroad: Boolean(broad) });
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: RULE_IDS,
-    addRules: enabled ? buildRules() : []
+    addRules: enabled ? buildRules(Boolean(broad)) : []
   });
 }
 
 async function restoreSpoofState() {
   try {
-    const { spoofEnabled } = await chrome.storage.local.get("spoofEnabled");
-    await applySpoof(Boolean(spoofEnabled));
+    const { spoofEnabled, spoofBroad } = await chrome.storage.local.get(["spoofEnabled", "spoofBroad"]);
+    await applySpoof(Boolean(spoofEnabled), Boolean(spoofBroad));
   } catch (e) {
     /* 权限异常时静默降级为不伪装 */
   }
@@ -74,15 +85,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.action === "setSpoof") {
-    applySpoof(Boolean(msg.enabled))
+    applySpoof(Boolean(msg.enabled), Boolean(msg.broad))
       .then(() => sendResponse({ ok: true }))
       .catch(err => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
   if (msg.action === "getState") {
-    chrome.storage.local.get("spoofEnabled")
-      .then(({ spoofEnabled }) => sendResponse({ ok: true, spoofEnabled: Boolean(spoofEnabled) }))
-      .catch(() => sendResponse({ ok: true, spoofEnabled: false }));
+    chrome.storage.local.get(["spoofEnabled", "spoofBroad"])
+      .then(({ spoofEnabled, spoofBroad }) => sendResponse({
+        ok: true,
+        spoofEnabled: Boolean(spoofEnabled),
+        spoofBroad: Boolean(spoofBroad)
+      }))
+      .catch(() => sendResponse({ ok: true, spoofEnabled: false, spoofBroad: false }));
     return true;
   }
 });
